@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BUPS Market Management System</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Sarabun',sans-serif;margin:0}*{box-sizing:border-box}.scrollbar-hide::-webkit-scrollbar{display:none}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useMemo, useRef } = React;
+
+// ============================================================
+// API HELPER
+// ============================================================
+const getToken = () => localStorage.getItem('token');
+const api = async (url, opts = {}) => {
+  const token = getToken();
+  const headers = { ...opts.headers };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (!(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  const res = await fetch(url, { ...opts, headers, body: opts.body instanceof FormData ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Error');
+  return data;
+};
+
+// ============================================================
+// SHARED COMPONENTS
+// ============================================================
+const ROLE_LABELS = { tenant:'Tenant (ผู้เช่า)', manager:'Manager (คนคุมตลาด)', admin:'Admin (ผู้บริหาร)', accountor:'Accountor (ฝ่ายบัญชี)', p2p:'P2P Referral', inspector:'Inspector (ตรวจหน้างาน)' };
+const fmtDate = d => d ? new Date(d).toLocaleDateString('th-TH',{year:'numeric',month:'short',day:'numeric'}) : '-';
+const fmtMoney = n => `฿${Number(n||0).toLocaleString('th-TH',{minimumFractionDigits:2})}`;
+
+const Badge = ({children,color='gray'}) => {
+  const c = {green:'bg-emerald-100 text-emerald-800',red:'bg-red-100 text-red-800',yellow:'bg-amber-100 text-amber-800',blue:'bg-blue-100 text-blue-800',gray:'bg-gray-100 text-gray-700',purple:'bg-purple-100 text-purple-800',orange:'bg-orange-100 text-orange-800'};
+  return <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${c[color]||c.gray}`}>{children}</span>;
+};
+const Card = ({children,className=''}) => <div className={`bg-white rounded-xl shadow-sm border border-gray-100 p-5 ${className}`}>{children}</div>;
+const Btn = ({children,onClick,v='primary',size='md',disabled,className=''}) => {
+  const base='inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed';
+  const vs={primary:'bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm',success:'bg-emerald-600 text-white hover:bg-emerald-700',danger:'bg-red-600 text-white hover:bg-red-700',warning:'bg-amber-500 text-white hover:bg-amber-600',outline:'border border-gray-300 text-gray-700 hover:bg-gray-50',ghost:'text-gray-600 hover:bg-gray-100'};
+  const ss={sm:'px-3 py-1.5 text-sm',md:'px-4 py-2 text-sm',lg:'px-6 py-3 text-base'};
+  return <button onClick={onClick} disabled={disabled} className={`${base} ${vs[v]} ${ss[size]} ${className}`}>{children}</button>;
+};
+const StatCard = ({icon,label,value,color='indigo'}) => {
+  const cs={indigo:'bg-indigo-50 text-indigo-600',emerald:'bg-emerald-50 text-emerald-600',amber:'bg-amber-50 text-amber-600',red:'bg-red-50 text-red-600',blue:'bg-blue-50 text-blue-600',purple:'bg-purple-50 text-purple-600'};
+  return <Card><div className="flex items-center gap-4"><div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl ${cs[color]}`}>{icon}</div><div><p className="text-sm text-gray-500">{label}</p><p className="text-2xl font-bold text-gray-900">{value}</p></div></div></Card>;
+};
+const Modal = ({open,onClose,title,children}) => {
+  if(!open) return null;
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}><div className="bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}><div className="flex items-center justify-between p-5 border-b"><h3 className="text-lg font-semibold">{title}</h3><button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg">✕</button></div><div className="p-5">{children}</div></div></div>;
+};
+const Empty = ({icon='🔍',text}) => <div className="flex flex-col items-center justify-center py-12 text-gray-400"><span className="text-4xl mb-3">{icon}</span><p className="text-sm">{text}</p></div>;
+const SBadge = ({status}) => {
+  const m={approved:{l:'อนุมัติแล้ว',c:'green'},pending:{l:'รอดำเนินการ',c:'yellow'},pending_payment:{l:'รอชำระเงิน',c:'yellow'},rejected:{l:'ถูกปฏิเสธ',c:'red'},paid:{l:'ชำระแล้ว',c:'green'},open:{l:'เปิด',c:'green'},upcoming:{l:'กำลังจะมา',c:'blue'},closed:{l:'ปิดแล้ว',c:'gray'},slip_uploaded:{l:'อัปโหลดสลิปแล้ว',c:'blue'},auto_verified:{l:'Auto-verified',c:'green'}};
+  const s=m[status]||{l:status,c:'gray'};
+  return <Badge color={s.c}>{s.l}</Badge>;
+};
+const Input = ({label,...props}) => <div><label className="block text-sm font-medium text-gray-700 mb-1">{label}</label><input className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" {...props}/></div>;
+const Select = ({label,children,...props}) => <div><label className="block text-sm font-medium text-gray-700 mb-1">{label}</label><select className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none" {...props}>{children}</select></div>;
+
+// ============================================================
+// SIDEBAR
+// ============================================================
+const navMap = {
+  tenant:[{id:'dashboard',icon:'🏠',label:'Dashboard'},{id:'book',icon:'🏪',label:'จองแผง (Book)'},{id:'payment',icon:'💰',label:'ชำระเงิน (Payment)'},{id:'tickets',icon:'🎫',label:'ตั๋ว (My Tickets)'},{id:'invoices',icon:'🧾',label:'ใบแจ้งหนี้ (Invoices)'},{id:'profile',icon:'👤',label:'โปรไฟล์ (Profile)'}],
+  manager:[{id:'dashboard',icon:'🏠',label:'Staff Dashboard'},{id:'approve',icon:'👥',label:'อนุมัติสมาชิก'},{id:'entitlements',icon:'🛡️',label:'สิทธิ์แผง'},{id:'marketdays',icon:'📅',label:'วันตลาด'},{id:'verify',icon:'✅',label:'ตรวจสลิป'},{id:'walkin',icon:'🚶',label:'Walk-in'}],
+  admin:[{id:'dashboard',icon:'🏠',label:'Staff Dashboard'},{id:'approve',icon:'👥',label:'อนุมัติสมาชิก'},{id:'entitlements',icon:'🛡️',label:'สิทธิ์แผง'},{id:'marketdays',icon:'📅',label:'วันตลาด'},{id:'verify',icon:'✅',label:'ตรวจสลิป'},{id:'walkin',icon:'🚶',label:'Walk-in'},{id:'markets',icon:'🗺️',label:'ตลาด/โซน'},{id:'stalls',icon:'📐',label:'จัดการแผง'},{id:'users',icon:'👥',label:'จัดการผู้ใช้'},{id:'company',icon:'🏢',label:'ข้อมูลบริษัท'},{id:'audit',icon:'📋',label:'Audit Log'}],
+  accountor:[{id:'dashboard',icon:'🏠',label:'Dashboard'},{id:'reports',icon:'📊',label:'รายงาน (Reports)'},{id:'export',icon:'📥',label:'ส่งออก (Export)'},{id:'taxinvoices',icon:'🧾',label:'ใบกำกับภาษี'}],
+  p2p:[{id:'dashboard',icon:'🏠',label:'Dashboard'},{id:'submit',icon:'➕',label:'ส่ง Referral'},{id:'track',icon:'👁️',label:'ติดตามสถานะ'}],
+  inspector:[{id:'dashboard',icon:'🏠',label:'Dashboard'},{id:'scan',icon:'📱',label:'สแกน QR'},{id:'todaylist',icon:'📋',label:'รายการวันนี้'}]
+};
+const roleColors = {tenant:'from-emerald-600 to-emerald-700',manager:'from-amber-600 to-amber-700',admin:'from-indigo-600 to-indigo-700',accountor:'from-blue-600 to-blue-700',p2p:'from-pink-600 to-pink-700',inspector:'from-orange-600 to-orange-700'};
+
+const Sidebar = ({role,page,setPage,user,onLogout}) => (
+  <aside className={`w-64 min-h-screen bg-gradient-to-b ${roleColors[role]} text-white flex flex-col flex-shrink-0`}>
+    <div className="p-5 border-b border-white/20"><h1 className="text-xl font-bold">🏪 ระบบตลาด BUPS</h1><p className="text-xs mt-1 text-white/70">{ROLE_LABELS[role]}</p></div>
+    <div className="p-3 mx-3 mt-3 bg-white/10 rounded-lg"><p className="text-sm font-medium truncate">{user?.name}</p><p className="text-xs text-white/60 truncate">{user?.email}</p></div>
+    <nav className="flex-1 mt-4 px-3 space-y-1 overflow-y-auto scrollbar-hide">
+      {(navMap[role]||[]).map(i => <button key={i.id} onClick={()=>setPage(i.id)} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all ${page===i.id?'bg-white/25 font-medium':'hover:bg-white/10 text-white/80'}`}><span>{i.icon}</span>{i.label}</button>)}
+    </nav>
+    <div className="p-3"><button onClick={onLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm hover:bg-white/10 text-white/80">🚪 ออกจากระบบ</button></div>
+  </aside>
+);
+
+// ============================================================
+// AUTH PAGES
+// ============================================================
+const LoginPage = ({onLogin,onGoSignup}) => {
+  const [email,setEmail]=useState('');const [pass,setPass]=useState('');const [mfa,setMfa]=useState('');
+  const [step,setStep]=useState('login');const [err,setErr]=useState('');const [pending,setPending]=useState(null);
+  const [quickLogins,setQL]=useState([]);
+  useEffect(()=>{api('/api/demo/quick-logins').then(setQL).catch(()=>{});},[]);
+
+  const doLogin = async () => {
+    try { setErr('');
+      const res = await api('/api/auth/login',{method:'POST',body:{email,password:pass}});
+      if(res.requireMfa){setPending(res.userId);setStep('mfa');return;}
+      localStorage.setItem('token',res.token); onLogin(res.user);
+    } catch(e){setErr(e.message);}
+  };
+  const doMfa = async () => {
+    try { setErr('');
+      const res = await api('/api/auth/verify-mfa',{method:'POST',body:{userId:pending,code:mfa}});
+      localStorage.setItem('token',res.token); onLogin(res.user);
+    } catch(e){setErr(e.message);}
+  };
+  const quickLogin = async (u) => {
+    try { setErr('');
+      const res = await api('/api/auth/login',{method:'POST',body:{email:u.email,password:'1234'}});
+      if(res.requireMfa){setPending(res.userId);setStep('mfa');return;}
+      localStorage.setItem('token',res.token); onLogin(res.user);
+    } catch(e){setErr(e.message);}
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-emerald-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-8"><div className="w-16 h-16 bg-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg text-3xl">🏪</div><h1 className="text-3xl font-bold text-gray-900">ระบบจัดการตลาด</h1><p className="text-gray-500 mt-1">BUPS Market Management</p></div>
+        <Card>
+          {step==='login' ? <>
+            <h2 className="text-lg font-semibold mb-4">เข้าสู่ระบบ (Sign In)</h2>
+            {err && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg mb-3">{err}</div>}
+            <div className="space-y-3">
+              <Input label="อีเมล" type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="email@example.com" />
+              <Input label="รหัสผ่าน" type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="****" onKeyDown={e=>e.key==='Enter'&&doLogin()} />
+              <Btn onClick={doLogin} className="w-full">เข้าสู่ระบบ (Login)</Btn>
+              <Btn onClick={onGoSignup} v="outline" className="w-full">สมัครสมาชิกใหม่ (Sign Up)</Btn>
+            </div>
+            <div className="mt-6 pt-4 border-t">
+              <p className="text-xs text-gray-500 mb-3 text-center">⚡ Quick Login (Demo) — รหัสผ่าน: 1234</p>
+              <div className="grid grid-cols-2 gap-2">
+                {quickLogins.map(u => <button key={u.id} onClick={()=>quickLogin(u)} className="text-left px-3 py-2 border rounded-lg text-xs hover:bg-gray-50 transition"><span className="font-medium block truncate">{u.name}</span><span className="text-gray-400">{ROLE_LABELS[u.role]?.split(' ')[0]}</span></button>)}
+              </div>
+            </div>
+          </> : <>
+            <h2 className="text-lg font-semibold mb-4">ยืนยัน MFA</h2>
+            <p className="text-sm text-gray-500 mb-4">กรอกรหัส 6 หลัก (Demo: 000000)</p>
+            {err && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg mb-3">{err}</div>}
+            <input value={mfa} onChange={e=>setMfa(e.target.value)} maxLength={6} className="w-full border rounded-lg px-3 py-3 text-center text-2xl tracking-[0.5em] font-mono focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="000000" onKeyDown={e=>e.key==='Enter'&&doMfa()} />
+            <div className="flex gap-2 mt-4"><Btn onClick={()=>{setStep('login');setErr('');}} v="outline" className="flex-1">กลับ</Btn><Btn onClick={doMfa} className="flex-1">ยืนยัน</Btn></div>
+          </>}
+        </Card>
+      </div>
+    </div>
+  );
+};
+
+const SignupPage = ({onBack}) => {
+  const [f,setF]=useState({name:'',email:'',phone:'',password:'',confirm:''});
+  const [err,setErr]=useState('');const [ok,setOk]=useState(false);
+  const submit = async ()=>{
+    if(!f.name||!f.email||!f.password){setErr('กรุณากรอกข้อมูลให้ครบ');return;}
+    if(f.password!==f.confirm){setErr('รหัสผ่านไม่ตรงกัน');return;}
+    try{await api('/api/auth/register',{method:'POST',body:f});setOk(true);}catch(e){setErr(e.message);}
+  };
+  if(ok) return <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-emerald-50 flex items-center justify-center p-4"><Card className="max-w-md w-full text-center"><div className="text-5xl mb-4">✅</div><h2 className="text-xl font-bold mb-2">สมัครสำเร็จ!</h2><p className="text-gray-500 text-sm mb-6">รอการอนุมัติจาก Staff</p><Btn onClick={onBack}>กลับ Login</Btn></Card></div>;
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-emerald-50 flex items-center justify-center p-4">
+      <Card className="max-w-md w-full">
+        <h2 className="text-xl font-bold mb-4">สมัครสมาชิก (Sign Up)</h2>
+        {err && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg mb-3">{err}</div>}
+        <div className="space-y-3">
+          <Input label="ชื่อ-นามสกุล" value={f.name} onChange={e=>setF({...f,name:e.target.value})} />
+          <Input label="อีเมล" type="email" value={f.email} onChange={e=>setF({...f,email:e.target.value})} />
+          <Input label="เบอร์โทร" value={f.phone} onChange={e=>setF({...f,phone:e.target.value})} />
+          <Input label="รหัสผ่าน" type="password" value={f.password} onChange={e=>setF({...f,password:e.target.value})} />
+          <Input label="ยืนยันรหัสผ่าน" type="password" value={f.confirm} onChange={e=>setF({...f,confirm:e.target.value})} />
+          <Btn onClick={submit} className="w-full">สมัคร</Btn>
+          <Btn onClick={onBack} v="outline" className="w-full">กลับ</Btn>
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+// ============================================================
+// TENANT PAGES
+// ============================================================
+const TenantDashboard = ({user}) => {
+  const [bookings,setB]=useState([]);const [tickets,setT]=useState([]);
+  useEffect(()=>{api('/api/bookings').then(setB).catch(()=>{});api('/api/tickets').then(setT).catch(()=>{});},[]);
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">สวัสดี, {user.name} 👋</h2>
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <StatCard icon="📦" label="จำนวนจอง" value={bookings.length} color="indigo" />
+      <StatCard icon="🎫" label="ตั๋วที่ได้รับ" value={tickets.length} color="emerald" />
+      <StatCard icon="💰" label="รอชำระ" value={bookings.filter(b=>b.status==='pending_payment').length} color="amber" />
+    </div>
+    {user.status==='pending' && <Card className="border-amber-200 bg-amber-50 mb-4"><p className="text-amber-800 font-medium">⏳ บัญชีรอการอนุมัติ — ยังจองแผงไม่ได้</p></Card>}
+    {user.entitlements?.length>0 && <Card className="mb-4"><h3 className="font-semibold mb-2">แผงที่ได้รับสิทธิ์</h3><div className="flex flex-wrap gap-2">{user.entitlements.map(s=><Badge key={s} color="blue">{s}</Badge>)}</div></Card>}
+    {bookings.length>0 && <Card><h3 className="font-semibold mb-3">การจองล่าสุด</h3>{bookings.slice(0,5).map(b=><div key={b.id} className="flex justify-between items-center py-2 border-b last:border-0"><div><p className="text-sm font-medium">แผง {b.stall_id}</p><p className="text-xs text-gray-500">{b.market_day_name} — {fmtMoney(b.total)}</p></div><SBadge status={b.status}/></div>)}</Card>}
+  </div>;
+};
+
+const BookStalls = ({user}) => {
+  const [days,setDays]=useState([]);const [stalls,setStalls]=useState([]);const [selDay,setSelDay]=useState(null);const [bookings,setBookings]=useState([]);const [msg,setMsg]=useState('');
+  useEffect(()=>{
+    api('/api/market-days').then(d=>setDays(d.filter(x=>x.status==='open'||x.status==='upcoming'))).catch(()=>{});
+    api('/api/stalls').then(setStalls).catch(()=>{});
+    api('/api/bookings').then(setBookings).catch(()=>{});
+  },[]);
+
+  if(user.status!=='approved') return <Card className="border-amber-200 bg-amber-50"><p className="text-amber-800">⏳ บัญชียังไม่อนุมัติ</p></Card>;
+  if(!user.entitlements?.length) return <Card className="border-blue-200 bg-blue-50"><p className="text-blue-800">🛡️ ยังไม่มีสิทธิ์แผง — ติดต่อ Staff</p></Card>;
+
+  const book = async (stallId)=>{
+    try{
+      await api('/api/bookings',{method:'POST',body:{stallId,marketDayId:selDay}});
+      setMsg('จองสำเร็จ!');
+      const b = await api('/api/bookings'); setBookings(b);
+      setTimeout(()=>setMsg(''),2000);
+    }catch(e){setMsg(e.message);}
+  };
+  const booked = bookings.filter(b=>b.market_day_id===selDay&&b.status!=='rejected').map(b=>b.stall_id);
+
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">จองแผง (Book Stalls)</h2>
+    {msg && <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-4 text-sm">{msg}</div>}
+    <Card className="mb-4"><h3 className="font-semibold mb-3">เลือกวันตลาด</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{days.map(d=><button key={d.id} onClick={()=>setSelDay(d.id)} className={`p-3 rounded-lg border text-left transition ${selDay===d.id?'border-indigo-500 bg-indigo-50':'hover:border-gray-300'}`}><p className="font-medium text-sm">{d.name}</p><p className="text-xs text-gray-500">{fmtDate(d.date)}</p><SBadge status={d.status}/></button>)}</div>
+    </Card>
+    {selDay && <Card><h3 className="font-semibold mb-3">แผงที่จองได้</h3>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{user.entitlements.map(sid=>{
+        const st=stalls.find(s=>s.id===sid); if(!st) return null;
+        const isBooked=booked.includes(sid); const mine=bookings.find(b=>b.stall_id===sid&&b.market_day_id===selDay&&b.tenant_id===user.id);
+        return <div key={sid} className={`p-3 rounded-lg border text-center ${isBooked?'bg-gray-100':'hover:border-indigo-300'}`}>
+          <p className="font-mono text-sm font-bold">{st.number}</p><p className="text-xs text-gray-500">{st.zone_name?.split(' ')[0]}</p><p className="text-sm font-semibold text-indigo-600 my-1">{fmtMoney(st.price_per_day)}/วัน</p>
+          {mine?<Badge color="blue">จองแล้ว</Badge>:isBooked?<Badge color="gray">ไม่ว่าง</Badge>:<Btn size="sm" onClick={()=>book(sid)}>จอง</Btn>}
+        </div>;
+      })}</div>
+    </Card>}
+  </div>;
+};
+
+const PaymentPage = ({user}) => {
+  const [bookings,setBookings]=useState([]);const [msg,setMsg]=useState('');
+  const load = ()=>api('/api/bookings').then(b=>setBookings(b.filter(x=>x.status==='pending_payment'||x.slip_status==='rejected'))).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  const uploadSlip = async (bookingId)=>{
+    const input = document.createElement('input'); input.type='file'; input.accept='image/*';
+    input.onchange = async ()=>{
+      const fd=new FormData(); fd.append('slip',input.files[0]);
+      try{await api(`/api/bookings/${bookingId}/upload-slip`,{method:'POST',body:fd});setMsg('อัปโหลดสลิปสำเร็จ!');load();setTimeout(()=>setMsg(''),2000);}catch(e){setMsg(e.message);}
+    }; input.click();
+  };
+
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">ชำระเงิน (Payment)</h2>
+    {msg && <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-4 text-sm">{msg}</div>}
+    {bookings.length===0 ? <Empty icon="💰" text="ไม่มีรายการที่ต้องชำระ" /> :
+    bookings.map(b=><Card key={b.id} className="mb-4">
+      <div className="flex justify-between items-start"><div><p className="font-semibold">แผง {b.stall_id}</p><p className="text-sm text-gray-500">{b.market_day_name}</p><p className="text-lg font-bold text-indigo-600 mt-1">{fmtMoney(b.total)}</p></div><SBadge status={b.slip_status==='rejected'?'rejected':b.status}/></div>
+      {b.slip_status==='rejected' && <div className="mt-3 p-3 bg-red-50 rounded-lg text-sm text-red-700">สลิปถูกปฏิเสธ กรุณาอัปโหลดใหม่</div>}
+      <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+        <p className="text-sm font-medium mb-2">ข้อมูลการโอน:</p>
+        <p className="text-xs text-gray-600">ธนาคาร: กสิกรไทย (KBANK) | เลขที่: 123-4-56789-0</p>
+        <p className="text-xs text-gray-600">ชื่อบัญชี: บจก. บียูพีเอส</p>
+        <Btn onClick={()=>uploadSlip(b.id)} className="mt-3 w-full" v={b.slip_status==='rejected'?'warning':'primary'}>📤 {b.slip_status==='rejected'?'อัปโหลดสลิปใหม่':'อัปโหลดสลิป'}</Btn>
+      </div>
+    </Card>)}
+  </div>;
+};
+
+const MyTickets = ({user}) => {
+  const [tickets,setT]=useState([]);
+  useEffect(()=>{api('/api/tickets').then(setT).catch(()=>{});},[]);
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">ตั๋วของฉัน (My Tickets)</h2>
+    {tickets.length===0 ? <Empty icon="🎫" text="ยังไม่มีตั๋ว" /> :
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{tickets.map(t=><Card key={t.id} className="border-2 border-dashed border-indigo-200">
+      <div className="text-center">
+        <div className="w-32 h-32 bg-gray-100 rounded-xl mx-auto flex items-center justify-center mb-3 border text-5xl">🎫</div>
+        <p className="font-mono text-xs text-gray-400 mb-2">{t.qr_code}</p>
+        <p className="font-bold text-lg">แผง {t.stall_id}</p>
+        <p className="text-sm text-gray-500">{t.market_day_name}</p>
+        <div className="mt-2">{t.scanned?<Badge color="gray">สแกนแล้ว</Badge>:<Badge color="green">ใช้ได้</Badge>}</div>
+      </div>
+    </Card>)}</div>}
+  </div>;
+};
+
+const MyInvoices = ({user}) => {
+  const [invoices,setI]=useState([]);const [company,setC]=useState({});
+  useEffect(()=>{api('/api/invoices').then(setI).catch(()=>{});api('/api/company').then(setC).catch(()=>{});},[]);
+
+  const printReceipt = (inv, type) => {
+    window.open(`/api/invoices/${inv.id}/receipt?type=${type}`,'_blank');
+  };
+
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">ใบแจ้งหนี้ (My Invoices)</h2>
+    {invoices.length===0 ? <Empty icon="🧾" text="ยังไม่มีใบแจ้งหนี้" /> :
+    invoices.map(inv=><Card key={inv.id} className="mb-4">
+      <div className="flex justify-between items-start mb-4"><div><p className="font-bold text-lg">{inv.invoice_no}</p><p className="text-sm text-gray-500">วันที่ออก: {fmtDate(inv.issued_at)}</p></div><Badge color="green">ออกแล้ว</Badge></div>
+      <div className="border rounded-lg overflow-hidden">
+        <table className="w-full text-sm"><thead className="bg-gray-50"><tr><th className="text-left p-2">รายการ</th><th className="text-right p-2">จำนวน</th><th className="text-right p-2">ราคา</th></tr></thead>
+        <tbody>{inv.items.map((it,i)=><tr key={i} className="border-t"><td className="p-2">{it.desc}</td><td className="text-right p-2">{it.qty}</td><td className="text-right p-2">{fmtMoney(it.price)}</td></tr>)}</tbody>
+        <tfoot className="bg-gray-50 font-medium">
+          <tr className="border-t"><td className="p-2" colSpan={2}>ราคาก่อน VAT</td><td className="text-right p-2">{fmtMoney(inv.subtotal)}</td></tr>
+          <tr><td className="p-2" colSpan={2}>VAT 7%</td><td className="text-right p-2">{fmtMoney(inv.vat)}</td></tr>
+          <tr className="text-indigo-700 font-bold"><td className="p-2" colSpan={2}>รวมทั้งสิ้น</td><td className="text-right p-2">{fmtMoney(inv.grand_total)}</td></tr>
+        </tfoot></table>
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Btn size="sm" v="outline" onClick={()=>printReceipt(inv,'thermal')}>🖨️ ใบเสร็จ Thermal</Btn>
+        <Btn size="sm" v="outline" onClick={()=>printReceipt(inv,'electronic')}>📄 ใบเสร็จ E-Receipt</Btn>
+      </div>
+      <div className="mt-2 text-xs text-gray-400"><p>{company.full_name} | {company.branch}</p><p>เลขผู้เสียภาษี: {company.tax_id}</p></div>
+    </Card>)}
+  </div>;
+};
+
+const ProfilePage = ({user}) => <div>
+  <h2 className="text-2xl font-bold mb-6">โปรไฟล์</h2>
+  <Card>
+    <div className="flex items-center gap-4 mb-6"><div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-xl font-bold">{user.name?.[0]}</div><div><p className="text-xl font-bold">{user.name}</p><SBadge status={user.status}/></div></div>
+    {[{l:'อีเมล',v:user.email},{l:'เบอร์โทร',v:user.phone},{l:'Role',v:ROLE_LABELS[user.role]},{l:'สมัครเมื่อ',v:fmtDate(user.created_at)}].map(r=><div key={r.l} className="flex justify-between py-2 border-b last:border-0"><span className="text-gray-500 text-sm">{r.l}</span><span className="text-sm font-medium">{r.v}</span></div>)}
+  </Card>
+</div>;
+
+// ============================================================
+// MANAGER / ADMIN PAGES
+// ============================================================
+const StaffDashboard = () => {
+  const [s,setS]=useState({pendingUsers:0,pendingSlips:0,openDays:0,revenue:0});
+  useEffect(()=>{
+    Promise.all([api('/api/users/pending'),api('/api/bookings/pending-slips'),api('/api/market-days'),api('/api/reports/summary').catch(()=>({totalRevenue:0}))]).then(([u,sl,md,rep])=>{
+      setS({pendingUsers:u.length,pendingSlips:sl.length,openDays:md.filter(d=>d.status==='open').length,revenue:rep.totalRevenue||0});
+    }).catch(()=>{});
+  },[]);
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">Staff Dashboard</h2>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <StatCard icon="👥" label="รอ Approve" value={s.pendingUsers} color="amber" />
+      <StatCard icon="🧾" label="สลิปรอตรวจ" value={s.pendingSlips} color="red" />
+      <StatCard icon="📅" label="Market Day เปิด" value={s.openDays} color="emerald" />
+      <StatCard icon="💰" label="รายได้รวม" value={fmtMoney(s.revenue)} color="indigo" />
+    </div>
+  </div>;
+};
+
+const ApproveMembers = () => {
+  const [users,setUsers]=useState([]);const [msg,setMsg]=useState('');
+  const load=()=>api('/api/users/pending').then(setUsers).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  const act = async (id,approve)=>{
+    try{await api(`/api/users/${id}/${approve?'approve':'reject'}`,{method:'PUT'});setMsg(approve?'อนุมัติแล้ว':'ปฏิเสธแล้ว');load();setTimeout(()=>setMsg(''),2000);}catch(e){setMsg(e.message);}
+  };
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">อนุมัติสมาชิก</h2>
+    {msg && <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-4 text-sm">{msg}</div>}
+    {users.length===0?<Empty icon="👥" text="ไม่มีรอ Approve"/>:users.map(u=><Card key={u.id} className="mb-3"><div className="flex items-center justify-between"><div><p className="font-semibold">{u.name}</p><p className="text-sm text-gray-500">{u.email} | {u.phone}</p><p className="text-xs text-gray-400">สมัครเมื่อ: {fmtDate(u.created_at)}</p></div><div className="flex gap-2"><Btn onClick={()=>act(u.id,true)} v="success" size="sm">✓ อนุมัติ</Btn><Btn onClick={()=>act(u.id,false)} v="danger" size="sm">✕ ปฏิเสธ</Btn></div></div></Card>)}
+  </div>;
+};
+
+const EntitlementsPage = () => {
+  const [tenants,setTenants]=useState([]);const [stalls,setStalls]=useState([]);const [zones,setZones]=useState([]);
+  const [selUser,setSelUser]=useState(null);const [ent,setEnt]=useState([]);
+  useEffect(()=>{
+    api('/api/users').then(u=>setTenants(u.filter(x=>x.role==='tenant'&&x.status==='approved'))).catch(()=>{});
+    api('/api/stalls').then(setStalls).catch(()=>{});
+    api('/api/zones').then(setZones).catch(()=>{});
+  },[]);
+  useEffect(()=>{if(selUser) api(`/api/entitlements/${selUser}`).then(setEnt).catch(()=>{});},[selUser]);
+
+  const toggle = async (stallId)=>{
+    const newEnt = ent.includes(stallId) ? ent.filter(e=>e!==stallId) : [...ent,stallId];
+    setEnt(newEnt);
+    await api(`/api/entitlements/${selUser}`,{method:'PUT',body:{stalls:newEnt}});
+  };
+
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">กำหนดสิทธิ์แผง</h2>
+    <Card className="mb-4"><h3 className="font-semibold mb-3">เลือก Tenant</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{tenants.map(u=><button key={u.id} onClick={()=>setSelUser(u.id)} className={`p-3 rounded-lg border text-left text-sm transition ${selUser===u.id?'border-indigo-500 bg-indigo-50':'hover:border-gray-300'}`}><p className="font-medium">{u.name}</p><p className="text-xs text-gray-400">{u.email}</p></button>)}</div>
+    </Card>
+    {selUser && <Card><h3 className="font-semibold mb-3">กำหนดแผง</h3>
+      {zones.map(z=><div key={z.id} className="mb-4"><p className="text-sm font-medium text-gray-700 mb-2">{z.name} — {z.floor}</p><div className="flex flex-wrap gap-2">{stalls.filter(s=>s.zone_id===z.id).map(s=>{
+        const has=ent.includes(s.id);
+        return <button key={s.id} onClick={()=>toggle(s.id)} className={`px-3 py-1.5 rounded-lg text-xs font-mono transition border ${has?'bg-indigo-600 text-white border-indigo-600':'bg-white text-gray-600 hover:border-indigo-300'}`}>{s.number}</button>;
+      })}</div></div>)}
+    </Card>}
+  </div>;
+};
+
+const MarketDaysPage = () => {
+  const [days,setDays]=useState([]);const [show,setShow]=useState(false);const [f,setF]=useState({date:'',name:''});
+  const load=()=>api('/api/market-days').then(setDays).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  const add = async ()=>{if(!f.date||!f.name)return;await api('/api/market-days',{method:'POST',body:f});setShow(false);setF({date:'',name:''});load();};
+  const toggle = async (id,status)=>{await api(`/api/market-days/${id}/status`,{method:'PUT',body:{status}});load();};
+  return <div>
+    <div className="flex justify-between items-center mb-6"><h2 className="text-2xl font-bold">วันตลาด</h2><Btn onClick={()=>setShow(true)}>➕ เพิ่มวัน</Btn></div>
+    <Modal open={show} onClose={()=>setShow(false)} title="เพิ่มวันตลาด"><div className="space-y-3"><Input label="วันที่" type="date" value={f.date} onChange={e=>setF({...f,date:e.target.value})}/><Input label="ชื่อวัน" value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="วันตลาดนัด..."/><Btn onClick={add} className="w-full">เพิ่ม</Btn></div></Modal>
+    {days.map(d=><Card key={d.id} className="mb-3"><div className="flex items-center justify-between"><div><p className="font-semibold">{d.name}</p><p className="text-sm text-gray-500">{fmtDate(d.date)}</p></div><div className="flex items-center gap-2"><SBadge status={d.status}/>{d.status==='upcoming'&&<Btn size="sm" v="success" onClick={()=>toggle(d.id,'open')}>เปิด</Btn>}{d.status==='open'&&<Btn size="sm" v="danger" onClick={()=>toggle(d.id,'closed')}>ปิด</Btn>}</div></div></Card>)}
+  </div>;
+};
+
+const VerifySlips = () => {
+  const [slips,setSlips]=useState([]);const [msg,setMsg]=useState('');
+  const load=()=>api('/api/bookings/pending-slips').then(setSlips).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  const verify = async (id,approved)=>{
+    await api(`/api/bookings/${id}/verify`,{method:'PUT',body:{approved}});
+    setMsg(approved?'อนุมัติแล้ว — ออก Ticket + Invoice':'ปฏิเสธแล้ว');load();setTimeout(()=>setMsg(''),3000);
+  };
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">ตรวจสลิป</h2>
+    {msg && <div className="bg-emerald-50 text-emerald-700 p-3 rounded-lg mb-4 text-sm">{msg}</div>}
+    {slips.length===0?<Empty icon="✅" text="ไม่มีสลิปรอตรวจ"/>:slips.map(b=><Card key={b.id} className="mb-3"><div className="flex items-center justify-between"><div><p className="font-semibold">{b.tenant_name_full||'Tenant'} — แผง {b.stall_id}</p><p className="text-sm text-gray-500">{b.market_day_name} | {fmtMoney(b.total)}</p>{b.slip_filename && <a href={`/uploads/${b.slip_filename}`} target="_blank" className="text-xs text-indigo-600 underline">ดูสลิป</a>}</div><div className="flex gap-2"><Btn onClick={()=>verify(b.id,true)} v="success" size="sm">✓ อนุมัติ</Btn><Btn onClick={()=>verify(b.id,false)} v="danger" size="sm">✕ ปฏิเสธ</Btn></div></div></Card>)}
+  </div>;
+};
+
+const WalkInPage = () => {
+  const [f,setF]=useState({tenantName:'',stallId:'',marketDayId:''});
+  const [stalls,setStalls]=useState([]);const [days,setDays]=useState([]);const [done,setDone]=useState(null);
+  useEffect(()=>{api('/api/stalls').then(setStalls).catch(()=>{});api('/api/market-days').then(d=>setDays(d.filter(x=>x.status==='open'))).catch(()=>{});},[]);
+  const submit = async ()=>{
+    if(!f.tenantName||!f.stallId||!f.marketDayId)return;
+    try{const res=await api('/api/bookings/walk-in',{method:'POST',body:f});setDone(res);setTimeout(()=>{setDone(null);setF({tenantName:'',stallId:'',marketDayId:''});},3000);}catch(e){alert(e.message);}
+  };
+  return <div>
+    <h2 className="text-2xl font-bold mb-6">Walk-in (จอง+เงินสด)</h2>
+    <Card>{done?<div className="text-center py-8"><div className="text-5xl mb-3">✅</div><p className="text-lg font-bold text-emerald-700">บันทึกเรียบร้อย! (Auto-verified)</p><p className="text-sm text-gray-500">ออก Ticket + Invoice แล้ว</p></div>:<div className="space-y-4">
+      <p className="text-sm text-gray-500">Walk-in = จอง+เงินสด auto-verify ทันที (+ ค่าธรรมเนียม ฿50)</p>
+      <Input label="ชื่อผู้เช่า" value={f.tenantName} onChange={e=>setF({...f,tenantName:e.target.value})}/>
+      <Select label="วันตลาด" value={f.marketDayId} onChange={e=>setF({...f,marketDayId:e.target.value})}><option value="">— เลือก —</option>{days.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</Select>
+      <Select label="แผง" value={f.stallId} onChange={e=>setF({...f,stallId:e.target.value})}><option value="">— เลือก —</option>{stalls.map(s=><option key={s.id} value={s.id}>{s.number} — {s.zone_name?.split('(')[0]} ({fmtMoney(s.price_per_day)} + ฿50)</option>)}</Select>
+      <Btn onClick={submit} className="w-full" v="success">💵 บันทึก Walk-in</Btn>
+    </div>}</Card>
+  </div>;
+};
+
+// ============================================================
+// ADMIN PAGES
+// ============================================================
+const MarketsPage = () => {
+  const [zones,setZ]=useState([]);const [stalls,setS]=useState([]);
+  useEffect(()=>{api('/api/zones').then(setZ).catch(()=>{});api('/api/stalls').then(setS).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">ตลาด / โซน</h2><div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{zones.map(z=><Card key={z.id}><div className="flex items-center gap-3 mb-3"><div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center text-indigo-600 font-bold text-sm">{z.id}</div><div><p className="font-semibold">{z.name}</p><p className="text-xs text-gray-500">{z.floor} — {fmtMoney(z.price_per_day)}/วัน</p></div></div><p className="text-sm text-gray-500">จำนวนแผง: {stalls.filter(s=>s.zone_id===z.id).length}</p></Card>)}</div></div>;
+};
+
+const StallMgmt = () => {
+  const [zones,setZ]=useState([]);const [stalls,setS]=useState([]);
+  useEffect(()=>{api('/api/zones').then(setZ).catch(()=>{});api('/api/stalls').then(setS).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">จัดการแผง</h2>{zones.map(z=><Card key={z.id} className="mb-4"><h3 className="font-semibold mb-3">{z.name}</h3><div className="grid grid-cols-4 sm:grid-cols-8 gap-2">{stalls.filter(s=>s.zone_id===z.id).map(s=><div key={s.id} className="p-2 rounded-lg border text-center text-xs font-mono bg-emerald-50 border-emerald-200">{s.number}</div>)}</div></Card>)}</div>;
+};
+
+const UserMgmt = () => {
+  const [users,setU]=useState([]);
+  useEffect(()=>{api('/api/users').then(setU).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">จัดการผู้ใช้</h2><Card><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-gray-50"><tr>{['ชื่อ','อีเมล','Role','สถานะ','สมัครเมื่อ'].map(h=><th key={h} className="text-left p-3 font-medium">{h}</th>)}</tr></thead><tbody>{users.map(u=><tr key={u.id} className="border-t hover:bg-gray-50"><td className="p-3 font-medium">{u.name}</td><td className="p-3 text-gray-500">{u.email}</td><td className="p-3"><Badge color="blue">{ROLE_LABELS[u.role]?.split(' ')[0]}</Badge></td><td className="p-3"><SBadge status={u.status}/></td><td className="p-3 text-gray-500">{fmtDate(u.created_at)}</td></tr>)}</tbody></table></div></Card></div>;
+};
+
+const CompanyPage = () => {
+  const [c,setC]=useState({});const [editing,setEditing]=useState(false);const [f,setF]=useState({});
+  useEffect(()=>{api('/api/company').then(d=>{setC(d);setF(d);}).catch(()=>{});},[]);
+  const save = async ()=>{await api('/api/company',{method:'PUT',body:f});setC(f);setEditing(false);};
+  return <div><h2 className="text-2xl font-bold mb-6">ข้อมูลบริษัท</h2><Card>
+    {editing?<div className="space-y-3">
+      <Input label="ชื่อย่อ" value={f.name||''} onChange={e=>setF({...f,name:e.target.value})}/>
+      <Input label="ชื่อเต็ม" value={f.full_name||''} onChange={e=>setF({...f,full_name:e.target.value})}/>
+      <Input label="สาขา" value={f.branch||''} onChange={e=>setF({...f,branch:e.target.value})}/>
+      <Input label="ที่อยู่" value={f.address||''} onChange={e=>setF({...f,address:e.target.value})}/>
+      <Input label="เลขผู้เสียภาษี" value={f.tax_id||''} onChange={e=>setF({...f,tax_id:e.target.value})}/>
+      <Input label="โทรศัพท์" value={f.phone||''} onChange={e=>setF({...f,phone:e.target.value})}/>
+      <div className="flex gap-2"><Btn onClick={save}>💾 บันทึก</Btn><Btn v="outline" onClick={()=>setEditing(false)}>ยกเลิก</Btn></div>
+    </div>:<div>
+      {[{l:'ชื่อย่อ',v:c.name},{l:'ชื่อเต็ม',v:c.full_name},{l:'สาขา',v:c.branch},{l:'ที่อยู่',v:c.address},{l:'เลขผู้เสียภาษี',v:c.tax_id},{l:'โทรศัพท์',v:c.phone}].map(r=><div key={r.l} className="flex justify-between py-3 border-b last:border-0"><span className="text-gray-500 text-sm">{r.l}</span><span className="text-sm font-medium text-right max-w-[60%]">{r.v}</span></div>)}
+      <Btn onClick={()=>setEditing(true)} className="mt-4" v="outline">✏️ แก้ไข</Btn>
+    </div>}
+  </Card></div>;
+};
+
+const AuditLog = () => {
+  const [logs,setL]=useState([]);
+  useEffect(()=>{api('/api/audit').then(setL).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">Audit Log</h2><Card>{logs.map(a=><div key={a.id} className="flex items-start gap-3 py-3 border-b last:border-0"><div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center flex-shrink-0 text-sm">📋</div><div><p className="text-sm"><span className="font-medium">{a.action}</span> — {a.target}</p><p className="text-xs text-gray-400">โดย {a.performed_by} | {a.performed_at}</p></div></div>)}</Card></div>;
+};
+
+// ============================================================
+// ACCOUNTOR PAGES
+// ============================================================
+const AccountorDashboard = () => {
+  const [s,setS]=useState({totalRevenue:0,invoiceCount:0,byZone:[]});
+  useEffect(()=>{api('/api/reports/summary').then(setS).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">Accountor Dashboard</h2><div className="grid grid-cols-1 sm:grid-cols-3 gap-4"><StatCard icon="💰" label="รายได้รวม" value={fmtMoney(s.totalRevenue)} color="emerald"/><StatCard icon="🧾" label="Invoice ทั้งหมด" value={s.invoiceCount} color="blue"/><StatCard icon="📊" label="โซนที่มีรายได้" value={s.byZone?.length||0} color="purple"/></div></div>;
+};
+
+const ReportsPage = () => {
+  const [s,setS]=useState({byZone:[],byMethod:[],byDay:[],totalRevenue:0});
+  useEffect(()=>{api('/api/reports/summary').then(setS).catch(()=>{});},[]);
+  const maxZone = Math.max(...(s.byZone||[]).map(z=>z.total),1);
+  return <div><h2 className="text-2xl font-bold mb-6">รายงาน</h2><div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <Card><h3 className="font-semibold mb-4">รายได้แยกตามโซน</h3>{(s.byZone||[]).map(z=><div key={z.zone} className="mb-3"><div className="flex justify-between text-sm mb-1"><span>{z.zone_name||z.zone}</span><span className="font-medium">{fmtMoney(z.total)}</span></div><div className="h-3 bg-gray-100 rounded-full overflow-hidden"><div className="h-full bg-indigo-500 rounded-full" style={{width:`${(z.total/maxZone)*100}%`}}/></div></div>)}</Card>
+    <Card><h3 className="font-semibold mb-4">รายได้แยกตามวิธีจ่าย</h3>{(s.byMethod||[]).map(m=><div key={m.payment_method} className="flex justify-between py-3 border-b last:border-0"><Badge color={m.payment_method==='cash'?'green':'blue'}>{m.payment_method==='cash'?'เงินสด':m.payment_method||'อื่นๆ'}</Badge><span className="font-medium text-sm">{fmtMoney(m.total)}</span></div>)}</Card>
+    <Card className="lg:col-span-2"><h3 className="font-semibold mb-4">รายได้แยกตามวัน</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-gray-50"><tr><th className="text-left p-3">วัน</th><th className="text-right p-3">จำนวน Booking</th><th className="text-right p-3">รายได้</th></tr></thead><tbody>{(s.byDay||[]).map(d=><tr key={d.date} className="border-t"><td className="p-3">{d.name} ({fmtDate(d.date)})</td><td className="text-right p-3">{d.count}</td><td className="text-right p-3 font-medium">{fmtMoney(d.total)}</td></tr>)}</tbody></table></div></Card>
+  </div></div>;
+};
+
+const ExportPage = () => <div><h2 className="text-2xl font-bold mb-6">ส่งออกข้อมูล</h2><div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{[{t:'รายงานรายได้ (Excel)',i:'📊',d:'ส่งออกรายได้ตามช่วงเวลา'},{t:'รายการ Invoice (PDF)',i:'🧾',d:'ส่งออก Invoice ทั้งหมด'},{t:'รายชื่อสมาชิก (Excel)',i:'👥',d:'ส่งออกรายชื่อ Tenant'},{t:'สรุป Market Day (Excel)',i:'📅',d:'สรุปยอดตามวันตลาด'}].map(e=><Card key={e.t}><div className="flex items-start gap-3"><div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center text-xl">{e.i}</div><div className="flex-1"><p className="font-medium text-sm">{e.t}</p><p className="text-xs text-gray-500 mt-0.5">{e.d}</p><Btn size="sm" v="outline" className="mt-2">📥 ส่งออก</Btn></div></div></Card>)}</div></div>;
+
+const TaxInvoicesPage = () => {
+  const [invoices,setI]=useState([]);
+  useEffect(()=>{api('/api/invoices').then(setI).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">ใบกำกับภาษี</h2>{invoices.length===0?<Empty icon="🧾" text="ไม่มี Invoice"/>:<Card><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-gray-50"><tr>{['เลขที่','Tenant','ราคา','VAT','รวม','วันที่','ใบเสร็จ'].map(h=><th key={h} className="text-left p-3 font-medium">{h}</th>)}</tr></thead><tbody>{invoices.map(inv=><tr key={inv.id} className="border-t hover:bg-gray-50"><td className="p-3 font-mono text-xs">{inv.invoice_no}</td><td className="p-3">{inv.tenant_name||'Walk-in'}</td><td className="p-3">{fmtMoney(inv.subtotal)}</td><td className="p-3">{fmtMoney(inv.vat)}</td><td className="p-3 font-bold">{fmtMoney(inv.grand_total)}</td><td className="p-3 text-gray-500">{fmtDate(inv.issued_at)}</td><td className="p-3"><div className="flex gap-1"><button onClick={()=>window.open(`/api/invoices/${inv.id}/receipt?type=thermal`)} className="text-xs text-indigo-600 underline">Thermal</button><button onClick={()=>window.open(`/api/invoices/${inv.id}/receipt?type=electronic`)} className="text-xs text-indigo-600 underline">E-Receipt</button></div></td></tr>)}</tbody></table></div></Card>}</div>;
+};
+
+// ============================================================
+// P2P PAGES
+// ============================================================
+const P2PDashboard = () => {
+  const [refs,setR]=useState([]);
+  useEffect(()=>{api('/api/referrals').then(setR).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">P2P Dashboard</h2><div className="grid grid-cols-1 sm:grid-cols-3 gap-4"><StatCard icon="👥" label="Referral ทั้งหมด" value={refs.length} color="purple"/><StatCard icon="⏳" label="รอดำเนินการ" value={refs.filter(r=>r.status==='pending').length} color="amber"/><StatCard icon="✅" label="สำเร็จ" value={refs.filter(r=>r.status==='approved').length} color="emerald"/></div></div>;
+};
+
+const SubmitReferral = () => {
+  const [f,setF]=useState({refName:'',refPhone:''});const [ok,setOk]=useState(false);
+  const submit = async ()=>{if(!f.refName||!f.refPhone)return;await api('/api/referrals',{method:'POST',body:f});setOk(true);setTimeout(()=>{setOk(false);setF({refName:'',refPhone:''});},2000);};
+  return <div><h2 className="text-2xl font-bold mb-6">ส่ง Referral</h2><Card>{ok?<div className="text-center py-8"><div className="text-5xl mb-3">✅</div><p className="text-lg font-bold text-emerald-700">ส่งสำเร็จ!</p></div>:<div className="space-y-4"><Input label="ชื่อผู้ถูกแนะนำ" value={f.refName} onChange={e=>setF({...f,refName:e.target.value})}/><Input label="เบอร์โทร" value={f.refPhone} onChange={e=>setF({...f,refPhone:e.target.value})}/><Btn onClick={submit} className="w-full">➕ ส่ง Referral</Btn></div>}</Card></div>;
+};
+
+const TrackReferrals = () => {
+  const [refs,setR]=useState([]);
+  useEffect(()=>{api('/api/referrals').then(setR).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">ติดตามสถานะ</h2>{refs.length===0?<Empty icon="👁️" text="ไม่มี Referral"/>:refs.map(r=><Card key={r.id} className="mb-3"><div className="flex items-center justify-between"><div><p className="font-medium">{r.ref_name}</p><p className="text-sm text-gray-500">{r.ref_phone}</p><p className="text-xs text-gray-400">ส่งเมื่อ: {fmtDate(r.created_at)}</p></div><SBadge status={r.status}/></div></Card>)}</div>;
+};
+
+// ============================================================
+// INSPECTOR PAGES
+// ============================================================
+const InspectorDashboard = () => {
+  const [tickets,setT]=useState([]);
+  useEffect(()=>{api('/api/tickets/today').then(setT).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">Inspector Dashboard</h2><div className="grid grid-cols-1 sm:grid-cols-3 gap-4"><StatCard icon="🎫" label="Ticket วันนี้" value={tickets.length} color="indigo"/><StatCard icon="✅" label="สแกนแล้ว" value={tickets.filter(t=>t.scanned).length} color="emerald"/><StatCard icon="⏳" label="ยังไม่สแกน" value={tickets.filter(t=>!t.scanned).length} color="amber"/></div></div>;
+};
+
+const ScanPage = () => {
+  const [code,setCode]=useState('');const [result,setResult]=useState(null);const [hint,setHint]=useState('');
+  useEffect(()=>{api('/api/tickets/today').then(t=>{if(t.length>0)setHint(t[0].qr_code);}).catch(()=>{});},[]);
+  const scan = async ()=>{
+    try{const res = await api('/api/tickets/scan',{method:'POST',body:{qrCode:code}});setResult(res);}catch(e){setResult({valid:false,msg:e.message});}
+  };
+  return <div><h2 className="text-2xl font-bold mb-6">สแกน QR</h2><Card><div className="max-w-md mx-auto">
+    <div className="w-full aspect-square bg-gray-100 rounded-xl flex flex-col items-center justify-center mb-4 border-2 border-dashed border-gray-300"><span className="text-6xl">📱</span><p className="text-sm text-gray-400 mt-2">กล้องสแกน QR</p></div>
+    <div className="flex gap-2 mb-2"><input value={code} onChange={e=>setCode(e.target.value)} className="flex-1 border rounded-lg px-3 py-2 text-sm font-mono" placeholder="กรอกรหัส QR..." onKeyDown={e=>e.key==='Enter'&&scan()}/><Btn onClick={scan}>🔍 ตรวจ</Btn></div>
+    {hint && <p className="text-xs text-gray-400 mb-4">ลอง: {hint}</p>}
+    {result && <div className={`p-4 rounded-xl text-center ${result.valid?'bg-emerald-50 border border-emerald-200':'bg-red-50 border border-red-200'}`}><div className="text-4xl mb-2">{result.valid?'✅':'❌'}</div><p className={`font-bold ${result.valid?'text-emerald-700':'text-red-700'}`}>{result.valid?'ผ่าน ✓':'ไม่ผ่าน ✗'}</p><p className="text-sm mt-1">{result.msg}</p></div>}
+  </div></Card></div>;
+};
+
+const TodayTickets = () => {
+  const [tickets,setT]=useState([]);
+  useEffect(()=>{api('/api/tickets/today').then(setT).catch(()=>{});},[]);
+  return <div><h2 className="text-2xl font-bold mb-6">รายการ Ticket วันนี้</h2><p className="text-sm text-gray-500 mb-4">Fallback กรณีสแกน QR ไม่ได้</p>{tickets.length===0?<Empty icon="🎫" text="ไม่มี Ticket วันนี้"/>:<Card><div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-gray-50"><tr>{['QR Code','แผง','Tenant','สถานะ'].map(h=><th key={h} className="text-left p-3 font-medium">{h}</th>)}</tr></thead><tbody>{tickets.map(t=><tr key={t.id} className="border-t hover:bg-gray-50"><td className="p-3 font-mono text-xs">{t.qr_code}</td><td className="p-3 font-medium">{t.stall_id}</td><td className="p-3">{t.tenant_name||'Walk-in'}</td><td className="p-3">{t.scanned?<Badge color="gray">สแกนแล้ว</Badge>:<Badge color="green">ยังไม่สแกน</Badge>}</td></tr>)}</tbody></table></div></Card>}</div>;
+};
+
+// ============================================================
+// MAIN APP
+// ============================================================
+function App() {
+  const [user,setUser]=useState(null);const [page,setPage]=useState('dashboard');const [authPage,setAuthPage]=useState('login');const [loading,setLoading]=useState(true);
+
+  // Try restore session
+  useEffect(()=>{
+    const token=getToken();
+    if(token){api('/api/auth/me').then(u=>setUser(u)).catch(()=>{localStorage.removeItem('token');}).finally(()=>setLoading(false));}
+    else setLoading(false);
+  },[]);
+
+  const handleLogin = u=>{setUser(u);setPage('dashboard');};
+  const handleLogout = ()=>{localStorage.removeItem('token');setUser(null);setPage('dashboard');setAuthPage('login');};
+
+  if(loading) return <div className="min-h-screen flex items-center justify-center"><div className="text-center"><div className="text-4xl mb-4 animate-pulse">🏪</div><p className="text-gray-500">กำลังโหลด...</p></div></div>;
+  if(!user){
+    if(authPage==='signup') return <SignupPage onBack={()=>setAuthPage('login')}/>;
+    return <LoginPage onLogin={handleLogin} onGoSignup={()=>setAuthPage('signup')}/>;
+  }
+
+  const renderPage = ()=>{
+    const r=user.role;
+    if(r==='tenant') switch(page){case 'dashboard':return <TenantDashboard user={user}/>;case 'book':return <BookStalls user={user}/>;case 'payment':return <PaymentPage user={user}/>;case 'tickets':return <MyTickets user={user}/>;case 'invoices':return <MyInvoices user={user}/>;case 'profile':return <ProfilePage user={user}/>;}
+    if(r==='manager'||r==='admin') switch(page){case 'dashboard':return <StaffDashboard/>;case 'approve':return <ApproveMembers/>;case 'entitlements':return <EntitlementsPage/>;case 'marketdays':return <MarketDaysPage/>;case 'verify':return <VerifySlips/>;case 'walkin':return <WalkInPage/>;}
+    if(r==='admin') switch(page){case 'markets':return <MarketsPage/>;case 'stalls':return <StallMgmt/>;case 'users':return <UserMgmt/>;case 'company':return <CompanyPage/>;case 'audit':return <AuditLog/>;}
+    if(r==='accountor') switch(page){case 'dashboard':return <AccountorDashboard/>;case 'reports':return <ReportsPage/>;case 'export':return <ExportPage/>;case 'taxinvoices':return <TaxInvoicesPage/>;}
+    if(r==='p2p') switch(page){case 'dashboard':return <P2PDashboard/>;case 'submit':return <SubmitReferral/>;case 'track':return <TrackReferrals/>;}
+    if(r==='inspector') switch(page){case 'dashboard':return <InspectorDashboard/>;case 'scan':return <ScanPage/>;case 'todaylist':return <TodayTickets/>;}
+    return <div className="text-gray-400">หน้านี้ยังไม่พร้อม</div>;
+  };
+
+  return <div className="flex min-h-screen bg-gray-50">
+    <Sidebar role={user.role} page={page} setPage={setPage} user={user} onLogout={handleLogout}/>
+    <main className="flex-1 p-6 lg:p-8 overflow-y-auto"><div className="max-w-5xl mx-auto">{renderPage()}</div></main>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
